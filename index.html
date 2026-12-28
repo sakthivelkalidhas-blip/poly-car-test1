@@ -160,10 +160,15 @@
     position:absolute; top:58px; left:20px; font-size:11px; letter-spacing:0.18em;
     color:var(--amber); text-transform:uppercase; transition:opacity 0.2s;
   }
+  #time-weather{
+    position:absolute; top:58px; right:20px; text-align:right;
+    font-size:10px; letter-spacing:0.12em; color:var(--ivory-dim);
+  }
   #minimap{
     position:absolute; left:20px; top:82px; width:150px; height:150px;
     border:1px solid rgba(154,163,192,0.45); border-radius:4px;
     background:rgba(10,14,27,0.72); opacity:0.92;
+    cursor:pointer;
   }
 
   /* ============ START / GAMEOVER OVERLAYS ============ */
@@ -255,7 +260,8 @@
   </div>
   <div class="hud-lives" id="lives-row"></div>
   <div id="district-label">CENTRAL CHENNAI</div>
-  <canvas id="minimap" width="150" height="150"></canvas>
+  <div id="time-weather">DAY · CLEAR<br><span>N TIME · M WEATHER</span></div>
+  <canvas id="minimap" width="150" height="150" title="Open full map"></canvas>
   <div class="hud-speed">
     <div class="value" id="speed-val">0</div>
     <div class="unit">KM/H</div>
@@ -297,6 +303,7 @@
 <audio id="engine-sound" src="engine.mp3" loop preload="auto"></audio>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
 <!-- Legacy POLY DRIVE module disabled by MADRAS LIFE city module.
 <script>
 (function(){

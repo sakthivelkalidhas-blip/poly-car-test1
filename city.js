@@ -3,7 +3,9 @@
 
   const canvas = document.getElementById("game-canvas");
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  const mobileDevice = /Android|iPhone|iPad/i.test(navigator.userAgent);
+  const graphicsQuality = mobileDevice ? "low" : "high";
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, mobileDevice ? 1 : 1.5));
   renderer.setSize(window.innerWidth, window.innerHeight);
   renderer.shadowMap.enabled = window.innerWidth > 900;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -26,6 +28,7 @@
   const roadMat = new THREE.MeshStandardMaterial({ color: 0x25272a, roughness: 0.88 });
   const sidewalkMat = new THREE.MeshStandardMaterial({ color: 0xaaa79d, roughness: 0.92 });
   const lineMat = new THREE.MeshBasicMaterial({ color: 0xf2e9aa });
+  const roadSegments = [];
 
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE),
@@ -78,38 +81,114 @@
     group.position.set(x, 0.01, z);
     group.rotation.y = angle;
     scene.add(group);
+    roadSegments.push({ x, z, width, length, angle });
   }
 
-  // Hybrid road layout: connected highways, jittered city grids and diagonal links.
+  function createCurvedRoad(points, width) {
+    const curve = new THREE.CatmullRomCurve3(points);
+    const segments = 48;
+    const vertices = [];
+    const indices = [];
+    for (let i = 0; i <= segments; i++) {
+      const point = curve.getPoint(i / segments);
+      const tangent = curve.getTangent(i / segments).normalize();
+      const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).multiplyScalar(width * 0.5);
+      vertices.push(point.x - normal.x, 0.015, point.z - normal.z);
+      vertices.push(point.x + normal.x, 0.015, point.z + normal.z);
+      if (i < segments) {
+        const base = i * 2;
+        indices.push(base, base + 2, base + 1, base + 1, base + 2, base + 3);
+      }
+    }
+    const roadGeometry = new THREE.BufferGeometry();
+    roadGeometry.setAttribute("position", new THREE.Float32BufferAttribute(vertices, 3));
+    roadGeometry.setIndex(indices);
+    roadGeometry.computeVertexNormals();
+    const road = new THREE.Mesh(roadGeometry, roadMat);
+    scene.add(road);
+
+    const sidewalkWidth = Math.min(3, width * 0.12);
+    [-1, 1].forEach((side) => {
+      const curvePath = [];
+      for (let i = 0; i <= 24; i++) {
+        const point = curve.getPoint(i / 24);
+        const tangent = curve.getTangent(i / 24).normalize();
+        const normal = new THREE.Vector3(-tangent.z, 0, tangent.x).multiplyScalar(width * 0.5 + sidewalkWidth * 0.5);
+        curvePath.push(point.clone().add(normal.multiplyScalar(side)).setY(0.04));
+      }
+      const sideCurve = new THREE.CatmullRomCurve3(curvePath);
+      const sidewalk = new THREE.Mesh(
+        new THREE.TubeGeometry(sideCurve, 24, sidewalkWidth * 0.5, 4, false),
+        sidewalkMat
+      );
+      scene.add(sidewalk);
+    });
+
+    roadSegments.push({ curve, width, curved: true });
+  }
+
+  // Hybrid network: jittered orthogonal grids, 45/135-degree links, radial arms and curves.
   [-3200, -2600, -2000, -1300, -600, 100, 800, 1500, 2200, 2900].forEach((x, i) => {
-    const jitter = i % 2 ? 35 : -28;
-    createRoad(x + jitter, 0, i % 3 === 0 ? 18 : 12, 7200, 0);
+    const jitter = i % 2 ? 38 : -26;
+    createRoad(x + jitter, 0, i % 4 === 0 ? 28 : i % 3 === 0 ? 18 : 12, 7200, 0);
   });
   [-3000, -2200, -1400, -650, 150, 950, 1750, 2550, 3300].forEach((z, i) => {
-    const jitter = i % 2 ? -24 : 30;
-    createRoad(0, z + jitter, i % 3 === 0 ? 18 : 10, 6500, Math.PI / 2);
+    const jitter = i % 2 ? -30 : 24;
+    createRoad(0, z + jitter, i % 3 === 0 ? 24 : i % 2 === 0 ? 14 : 8, 6500, Math.PI / 2);
   });
-  createRoad(-1800, 500, 28, 7600, 0.72);
-  createRoad(700, -1200, 24, 7000, -0.58);
 
-  // Marina/ECR coastal route.
-  const coastalPoints = [];
-  for (let z = -3900; z <= 3900; z += 120) {
-    coastalPoints.push(new THREE.Vector3(3140 + Math.sin(z * 0.002) * 90, 0.08, z));
+  createRoad(-1800, 500, 30, 7600, Math.PI / 4);
+  createRoad(700, -1200, 24, 7000, -Math.PI / 4);
+  createRoad(-900, -250, 18, 5200, (3 * Math.PI) / 4);
+
+  for (let arm = 0; arm < 12; arm++) {
+    const angle = arm / 12 * Math.PI * 2;
+    const cx = -250;
+    const cz = 350;
+    const endX = cx + Math.cos(angle) * (900 + arm % 3 * 180);
+    const endZ = cz + Math.sin(angle) * (900 + arm % 3 * 180);
+    createCurvedRoad([
+      new THREE.Vector3(cx, 0.08, cz),
+      new THREE.Vector3(cx + (endX - cx) * 0.45 + Math.sin(arm) * 90, 0.08, cz + (endZ - cz) * 0.45),
+      new THREE.Vector3(endX, 0.08, endZ)
+    ], arm % 3 === 0 ? 18 : 10);
   }
-  const coastalCurve = new THREE.CatmullRomCurve3(coastalPoints);
-  const coastRoad = new THREE.Mesh(
-    new THREE.TubeGeometry(coastalCurve, 80, 9, 5, false),
-    roadMat
-  );
-  scene.add(coastRoad);
+
+  createCurvedRoad([
+    new THREE.Vector3(-3600, 0.08, -3900),
+    new THREE.Vector3(-2600, 0.08, -3000),
+    new THREE.Vector3(-1200, 0.08, -2500),
+    new THREE.Vector3(500, 0.08, -3100),
+    new THREE.Vector3(2100, 0.08, -2200)
+  ], 22);
+
+  createCurvedRoad([
+    new THREE.Vector3(3140, 0.08, -3900),
+    new THREE.Vector3(3205, 0.08, -2600),
+    new THREE.Vector3(3140, 0.08, -1000),
+    new THREE.Vector3(3240, 0.08, 900),
+    new THREE.Vector3(3140, 0.08, 3900)
+  ], 18);
 
   function isNearRoad(x, z) {
-    for (const roadX of [-3200, -2600, -2000, -1300, -600, 100, 800, 1500, 2200, 2900]) {
-      if (Math.abs(x - roadX) < 14) return true;
-    }
-    for (const roadZ of [-3000, -2200, -1400, -650, 150, 950, 1750, 2550, 3300]) {
-      if (Math.abs(z - roadZ) < 12) return true;
+    for (const segment of roadSegments) {
+      if (segment.curved) {
+        let nearest = Infinity;
+        for (let i = 0; i <= 40; i++) {
+          const point = segment.curve.getPoint(i / 40);
+          nearest = Math.min(nearest, Math.hypot(point.x - x, point.z - z));
+        }
+        if (nearest < segment.width * 0.5 + 3) return true;
+        continue;
+      }
+
+      const dx = x - segment.x;
+      const dz = z - segment.z;
+      const cos = Math.cos(-segment.angle);
+      const sin = Math.sin(-segment.angle);
+      const localX = dx * cos - dz * sin;
+      const localZ = dx * sin + dz * cos;
+      if (Math.abs(localX) < segment.width * 0.5 + 3 && Math.abs(localZ) < segment.length * 0.5) return true;
     }
     return false;
   }
@@ -138,6 +217,120 @@
     return chosen;
   }
 
+  function createLandmark(name, x, z, type, height) {
+    const group = new THREE.Group();
+    const district = getDistrict(x, z);
+    const stone = new THREE.MeshStandardMaterial({ color: district.color, roughness: 0.82 });
+    const accent = new THREE.MeshStandardMaterial({
+      color: type === "temple" ? 0xc75d45 : type === "metro" ? 0x277ca2 : 0x6f7e86,
+      roughness: 0.7
+    });
+
+    if (type === "temple") {
+      const base = new THREE.Mesh(new THREE.BoxGeometry(18, height * 0.25, 18), stone);
+      base.position.y = height * 0.125;
+      group.add(base);
+      for (let tier = 0; tier < 4; tier++) {
+        const width = 14 - tier * 2.4;
+        const tower = new THREE.Mesh(new THREE.BoxGeometry(width, height * 0.16, width), accent);
+        tower.position.y = height * 0.25 + tier * height * 0.16;
+        group.add(tower);
+      }
+    } else if (type === "lighthouse") {
+      const lighthouse = new THREE.Mesh(
+        new THREE.CylinderGeometry(4, 6, height, 12),
+        stone
+      );
+      lighthouse.position.y = height * 0.5;
+      group.add(lighthouse);
+      const lamp = new THREE.Mesh(
+        new THREE.CylinderGeometry(4.8, 4.8, 3, 12),
+        new THREE.MeshBasicMaterial({ color: 0xfff0a8 })
+      );
+      lamp.position.y = height + 1.5;
+      group.add(lamp);
+    } else if (type === "tower") {
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(16, height, 16), accent);
+      tower.position.y = height * 0.5;
+      group.add(tower);
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(12, 1.5, 12), stone);
+      roof.position.y = height + 0.75;
+      group.add(roof);
+    } else {
+      const entrance = new THREE.Mesh(new THREE.BoxGeometry(20, height, 12), stone);
+      entrance.position.y = height * 0.5;
+      group.add(entrance);
+      const canopy = new THREE.Mesh(new THREE.BoxGeometry(24, 1.2, 16), accent);
+      canopy.position.y = height + 0.6;
+      group.add(canopy);
+    }
+
+    group.position.set(x, 0.05, z);
+    scene.add(group);
+  }
+
+  createLandmark("Chennai Central", -1800, 500, "station", 14);
+  createLandmark("Marina Lighthouse", 3260, -1100, "lighthouse", 38);
+  createLandmark("Kapaleeshwarar", 1700, 1200, "temple", 28);
+  createLandmark("OMR Tech Campus", 2200, -2600, "tower", 48);
+  createLandmark("Koyambedu Terminal", -2500, 2700, "station", 12);
+  createLandmark("ECR Resort", 3000, 2600, "station", 10);
+
+  function createSign(text, x, z, rotation) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 128;
+    const context = canvas.getContext("2d");
+    context.fillStyle = "#17324d";
+    context.fillRect(0, 0, canvas.width, canvas.height);
+    context.strokeStyle = "#e9efe8";
+    context.lineWidth = 8;
+    context.strokeRect(8, 8, canvas.width - 16, canvas.height - 16);
+    context.fillStyle = "#ffffff";
+    context.font = "bold 38px Arial";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillText(text, canvas.width * 0.5, canvas.height * 0.5);
+
+    const texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    const sign = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture }));
+    sign.position.set(x, 7, z);
+    sign.scale.set(28, 7, 1);
+    sign.rotation.y = rotation;
+    scene.add(sign);
+  }
+
+  createSign("சென்னை Chennai", -650, 180, 0);
+  createSign("Marina Beach", 3230, -1100, 0);
+  createSign("OMR IT Corridor", 2200, -2500, Math.PI / 2);
+
+  function createCoconutPalms() {
+    const trunkMaterial = new THREE.MeshStandardMaterial({ color: 0x75563a, roughness: 1 });
+    const leafMaterial = new THREE.MeshStandardMaterial({ color: 0x477d45, roughness: 0.9 });
+    for (let i = 0; i < 90; i++) {
+      const z = -3900 + i * 88;
+      const x = 3180 + Math.sin(i * 1.7) * 35;
+      const palm = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.7, 9, 7), trunkMaterial);
+      trunk.position.y = 4.5;
+      trunk.rotation.z = (seededRandom(i, z, 3) - 0.5) * 0.08;
+      palm.add(trunk);
+      for (let leaf = 0; leaf < 7; leaf++) {
+        const frond = new THREE.Mesh(new THREE.ConeGeometry(0.9, 5.5, 5), leafMaterial);
+        frond.position.y = 9;
+        frond.rotation.z = Math.PI * 0.42;
+        frond.rotation.y = leaf / 7 * Math.PI * 2;
+        palm.add(frond);
+      }
+      palm.position.set(x, 0.4, z);
+      palm.scale.setScalar(0.75 + seededRandom(i, z, 8) * 0.35);
+      scene.add(palm);
+    }
+  }
+
+  createCoconutPalms();
+
   const chunks = new Map();
 
   function seededRandom(x, z, index) {
@@ -152,52 +345,101 @@
     const group = new THREE.Group();
     group.position.set(chunkX * CHUNK_SIZE, 0, chunkZ * CHUNK_SIZE);
 
-    for (let index = 0; index < 18; index++) {
-      const rx = seededRandom(chunkX, chunkZ, index) * (CHUNK_SIZE - 36) - (CHUNK_SIZE - 36) / 2;
-      const rz = seededRandom(chunkZ, chunkX, index + 7) * (CHUNK_SIZE - 36) - (CHUNK_SIZE - 36) / 2;
-      const worldX = chunkX * CHUNK_SIZE + rx;
-      const worldZ = chunkZ * CHUNK_SIZE + rz;
+    const parcelColumns = 4;
+    const parcelRows = 4;
+    const parcelWidth = CHUNK_SIZE / parcelColumns;
+    const parcelDepth = CHUNK_SIZE / parcelRows;
 
-      if (worldX > 3260 || isNearRoad(worldX, worldZ)) continue;
-      const district = getDistrict(worldX, worldZ);
-      const width = 8 + seededRandom(worldX, worldZ, 2) * 16;
-      const depth = 8 + seededRandom(worldZ, worldX, 4) * 18;
-      const heightLimit = district.height * (0.55 + seededRandom(worldX, worldZ, 9) * 0.9);
-      const buildingHeight = district.name === "MARINA BEACH" || district.name === "ECR COAST" && seededRandom(worldX, worldZ, 3) > 0.35
-        ? 5 + heightLimit * 0.25
-        : 6 + heightLimit;
+    for (let row = 0; row < parcelRows; row++) {
+      for (let column = 0; column < parcelColumns; column++) {
+        const parcelIndex = row * parcelColumns + column;
+        const parcelCenterX = -CHUNK_SIZE * 0.5 + (column + 0.5) * parcelWidth;
+        const parcelCenterZ = -CHUNK_SIZE * 0.5 + (row + 0.5) * parcelDepth;
+        const worldX = chunkX * CHUNK_SIZE + parcelCenterX;
+        const worldZ = chunkZ * CHUNK_SIZE + parcelCenterZ;
 
-      const building = new THREE.Mesh(
-        new THREE.BoxGeometry(width, buildingHeight, depth),
-        new THREE.MeshStandardMaterial({
-          color: district.color,
-          roughness: 0.68,
-          metalness: district.name === "OMR IT DISTRICT" ? 0.18 : 0.02
-        })
-      );
-      building.position.set(rx, buildingHeight * 0.5, rz);
-      building.rotation.y = seededRandom(worldX, worldZ, 11) > 0.72 ? Math.PI / 4 : (seededRandom(worldX, worldZ, 12) - 0.5) * 0.12;
-      building.castShadow = false;
-      building.receiveShadow = true;
-      group.add(building);
+        if (worldX > 3260 || isNearRoad(worldX, worldZ)) continue;
+        const district = getDistrict(worldX, worldZ);
 
-      if (district.name === "OMR IT DISTRICT" && buildingHeight > 25) {
-        const roof = new THREE.Mesh(
-          new THREE.BoxGeometry(width * 0.7, 1.2, depth * 0.7),
-          new THREE.MeshStandardMaterial({ color: 0x27384a, roughness: 0.45 })
-        );
-        roof.position.set(rx, buildingHeight + 0.6, rz);
-        group.add(roof);
+        const parkChance = district.name === "MARINA BEACH" || district.name === "ECR COAST"
+          ? 0.18
+          : district.name === "ANNA NAGAR"
+            ? 0.12
+            : 0.055;
+        if (seededRandom(chunkX + column, chunkZ + row, 14 + parcelIndex) < parkChance) {
+          const park = new THREE.Mesh(
+            new THREE.CircleGeometry(Math.min(parcelWidth, parcelDepth) * 0.32, 10),
+            new THREE.MeshStandardMaterial({ color: 0x4f804f, roughness: 1 })
+          );
+          park.rotation.x = -Math.PI / 2;
+          park.position.set(parcelCenterX, 0.12, parcelCenterZ);
+          group.add(park);
+          continue;
+        }
+
+        const subdivisionX = district.name === "T. NAGAR" || district.name === "MYLAPORE"
+          ? 3
+          : district.name === "OMR IT DISTRICT" || district.name === "KOYAMBEDU"
+            ? 2
+            : 2 + (parcelIndex % 2);
+        const subdivisionZ = district.name === "T. NAGAR" || district.name === "MYLAPORE" ? 3 : 2;
+        const plotWidth = parcelWidth / subdivisionX;
+        const plotDepth = parcelDepth / subdivisionZ;
+
+        for (let sx = 0; sx < subdivisionX; sx++) {
+          for (let sz = 0; sz < subdivisionZ; sz++) {
+            const plotIndex = sx * subdivisionZ + sz;
+            const plotSeed = seededRandom(chunkX + sx, chunkZ + sz, 30 + parcelIndex * 9 + plotIndex);
+            if (plotSeed < 0.08) continue;
+
+            const plotCenterX = parcelCenterX - parcelWidth * 0.5 + (sx + 0.5) * plotWidth;
+            const plotCenterZ = parcelCenterZ - parcelDepth * 0.5 + (sz + 0.5) * plotDepth;
+            const worldPlotX = chunkX * CHUNK_SIZE + plotCenterX;
+            const worldPlotZ = chunkZ * CHUNK_SIZE + plotCenterZ;
+            if (worldPlotX > 3260 || isNearRoad(worldPlotX, worldPlotZ)) continue;
+
+            const widthVariation = 0.68 + seededRandom(worldPlotX, worldPlotZ, 2) * 0.24;
+            const depthVariation = 0.68 + seededRandom(worldPlotZ, worldPlotX, 4) * 0.24;
+            const width = Math.max(4, plotWidth * widthVariation);
+            const depth = Math.max(4, plotDepth * depthVariation);
+            const heightLimit = district.height * (0.55 + seededRandom(worldPlotX, worldPlotZ, 9) * 0.9);
+            let buildingHeight = district.name === "MARINA BEACH" || district.name === "ECR COAST"
+              ? 5 + heightLimit * 0.25
+              : 6 + heightLimit;
+
+            if (district.name === "MYLAPORE" && plotIndex % 3 === 0) buildingHeight *= 0.55;
+            if (district.name === "KOYAMBEDU") buildingHeight *= 0.75;
+
+            const building = new THREE.Mesh(
+              new THREE.BoxGeometry(width, buildingHeight, depth),
+              new THREE.MeshStandardMaterial({
+                color: district.color,
+                roughness: district.name === "MYLAPORE" ? 0.82 : 0.68,
+                metalness: district.name === "OMR IT DISTRICT" ? 0.18 : 0.02
+              })
+            );
+            building.position.set(plotCenterX, buildingHeight * 0.5, plotCenterZ);
+            const districtAngle = district.name === "MYLAPORE"
+              ? (seededRandom(worldPlotX, worldPlotZ, 11) - 0.5) * 0.55
+              : district.name === "T. NAGAR"
+                ? (seededRandom(worldPlotX, worldPlotZ, 11) - 0.5) * 0.32
+                : (seededRandom(worldPlotX, worldPlotZ, 12) - 0.5) * 0.14;
+            building.rotation.y = districtAngle;
+            building.castShadow = false;
+            building.receiveShadow = true;
+            group.add(building);
+
+            if (district.name === "OMR IT DISTRICT" && buildingHeight > 25) {
+              const roof = new THREE.Mesh(
+                new THREE.BoxGeometry(width * 0.7, 1.2, depth * 0.7),
+                new THREE.MeshStandardMaterial({ color: 0x27384a, roughness: 0.45 })
+              );
+              roof.position.set(plotCenterX, buildingHeight + 0.6, plotCenterZ);
+              group.add(roof);
+            }
+          }
+        }
       }
-    }
-
-    if (seededRandom(chunkX, chunkZ, 14) > 0.82) {
-      const park = new THREE.Mesh(
-        new THREE.CylinderGeometry(18, 18, 0.25, 12),
-        new THREE.MeshStandardMaterial({ color: 0x4f804f, roughness: 1 })
-      );
-      park.position.set(0, 0.12, 0);
-      group.add(park);
     }
 
     scene.add(group);
@@ -262,6 +504,41 @@
   player.rotation.y = Math.PI;
   scene.add(player);
 
+  let playerModel = null;
+  const loadedTrafficModels = [];
+  const gltfLoader = new THREE.GLTFLoader();
+
+  function prepareLoadedModel(object, scale) {
+    object.scale.setScalar(scale);
+    object.traverse((child) => {
+      if (!child.isMesh) return;
+      child.castShadow = false;
+      child.receiveShadow = true;
+    });
+  }
+
+  gltfLoader.load("executive-sedan.glb", (gltf) => {
+    playerModel = gltf.scene;
+    prepareLoadedModel(playerModel, 1);
+    scene.add(playerModel);
+    player.visible = false;
+  });
+
+  ["luxury-suv.glb", "mid-engine-supercar.glb", "muscle-coupe.glb"].forEach((file) => {
+    gltfLoader.load(file, (gltf) => {
+      prepareLoadedModel(gltf.scene, 1);
+      loadedTrafficModels.push(gltf.scene);
+      if (typeof replaceTrafficModels === "function") replaceTrafficModels();
+    });
+  });
+
+  gltfLoader.load("city_pack.glb", (gltf) => {
+    prepareLoadedModel(gltf.scene, 1);
+    gltf.scene.position.set(-650, 0.02, -700);
+    gltf.scene.rotation.y = 0;
+    scene.add(gltf.scene);
+  });
+
   const trafficColors = [0x22d3ee, 0xffb020, 0xff3d81, 0xe8ecf5, 0x4caf50, 0xef6c55];
   const traffic = [];
   for (let i = 0; i < 18; i++) {
@@ -286,10 +563,49 @@
     traffic.push(vehicle);
   }
 
+  function replaceTrafficModels() {
+    if (loadedTrafficModels.length === 0) return;
+    for (let i = 0; i < traffic.length; i++) {
+      const vehicle = traffic[i];
+      if (vehicle.userData.glbReplaced) continue;
+      while (vehicle.children.length) vehicle.remove(vehicle.children[0]);
+      const model = loadedTrafficModels[i % loadedTrafficModels.length].clone(true);
+      model.scale.setScalar(0.9);
+      vehicle.add(model);
+      vehicle.userData.glbReplaced = true;
+    }
+  }
+
+  replaceTrafficModels();
+
   const keys = {};
+  let timeOfDay = 0.42;
+  let weatherMode = 0;
+  let weatherLabel = "CLEAR";
+
+  const rainPositions = new Float32Array(700 * 3);
+  for (let i = 0; i < rainPositions.length; i += 3) {
+    rainPositions[i] = (Math.random() - 0.5) * 180;
+    rainPositions[i + 1] = Math.random() * 90;
+    rainPositions[i + 2] = (Math.random() - 0.5) * 180;
+  }
+  const rainGeometry = new THREE.BufferGeometry();
+  rainGeometry.setAttribute("position", new THREE.BufferAttribute(rainPositions, 3));
+  const rain = new THREE.Points(
+    rainGeometry,
+    new THREE.PointsMaterial({ color: 0xaad5ff, size: 0.28, transparent: true, opacity: 0.7 })
+  );
+  rain.visible = false;
+  scene.add(rain);
+
   window.addEventListener("keydown", (event) => {
     keys[event.code] = true;
     if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "KeyW", "KeyA", "KeyS", "KeyD"].includes(event.code)) event.preventDefault();
+    if (event.code === "KeyN") timeOfDay = (timeOfDay + 0.08) % 1;
+    if (event.code === "KeyM") {
+      weatherMode = (weatherMode + 1) % 3;
+      weatherLabel = ["CLEAR", "RAIN", "MONSOON"][weatherMode];
+    }
   });
   window.addEventListener("keyup", (event) => { keys[event.code] = false; });
 
@@ -424,6 +740,37 @@
     const dt = Math.min(clock.getDelta(), 0.05);
     invulnerable = Math.max(0, invulnerable - dt);
 
+    timeOfDay = (timeOfDay + dt * 0.0008) % 1;
+    const dayAngle = timeOfDay * Math.PI * 2;
+    const daylight = THREE.MathUtils.clamp(Math.sin(dayAngle) * 0.85 + 0.35, 0.08, 1);
+    sun.intensity = 0.15 + daylight * 1.25;
+    hemi.intensity = 0.18 + daylight * 0.95;
+    scene.fog.color.setHSL(0.52, weatherMode ? 0.22 : 0.18, 0.32 + daylight * 0.25);
+    scene.background.copy(scene.fog.color);
+
+    rain.visible = weatherMode > 0;
+    if (rain.visible) {
+      rain.position.copy(player.position);
+      const positions = rain.geometry.attributes.position.array;
+      for (let i = 1; i < positions.length; i += 3) {
+        positions[i] -= dt * (weatherMode === 2 ? 54 : 38);
+        if (positions[i] < 0) positions[i] = 90;
+      }
+      rain.geometry.attributes.position.needsUpdate = true;
+    }
+
+    const timeLabel = timeOfDay < 0.18 || timeOfDay > 0.82
+      ? "NIGHT"
+      : timeOfDay < 0.38
+        ? "MORNING"
+        : timeOfDay < 0.68
+          ? "DAY"
+          : "SUNSET";
+    const timeWeather = document.getElementById("time-weather");
+    if (timeWeather) {
+      timeWeather.innerHTML = timeLabel + " · " + weatherLabel + "<br><span>N TIME · M WEATHER</span>";
+    }
+
     if (running) {
       const accelerating = keys.ArrowUp || keys.KeyW;
       const braking = keys.ArrowDown || keys.KeyS;
@@ -442,10 +789,17 @@
 
       const forward = new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading));
       player.position.addScaledVector(forward, speed * dt);
+      if (playerModel) {
+        playerModel.position.copy(player.position);
+        playerModel.rotation.y = heading;
+        playerModel.visible = invulnerable <= 0 || Math.floor(invulnerable * 10) % 2 === 0;
+      }
       player.position.x = THREE.MathUtils.clamp(player.position.x, -3900, 3140);
       player.position.z = THREE.MathUtils.clamp(player.position.z, -3900, 3900);
       player.rotation.y = heading;
-      player.visible = invulnerable <= 0 || Math.floor(invulnerable * 10) % 2 === 0;
+      player.visible = playerModel
+        ? false
+        : invulnerable <= 0 || Math.floor(invulnerable * 10) % 2 === 0;
 
       distance += speed * dt;
       document.getElementById("speed-val").textContent = Math.round(speed * 3.6);
@@ -474,6 +828,7 @@
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, window.innerWidth < 700 ? 1 : 1.5));
   });
 
   resetGame();
