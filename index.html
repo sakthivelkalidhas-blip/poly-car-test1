@@ -156,6 +156,16 @@
   }
   .hud-controls b{ color:var(--ivory); }
 
+  #district-label{
+    position:absolute; top:58px; left:20px; font-size:11px; letter-spacing:0.18em;
+    color:var(--amber); text-transform:uppercase; transition:opacity 0.2s;
+  }
+  #minimap{
+    position:absolute; left:20px; top:82px; width:150px; height:150px;
+    border:1px solid rgba(154,163,192,0.45); border-radius:4px;
+    background:rgba(10,14,27,0.72); opacity:0.92;
+  }
+
   /* ============ START / GAMEOVER OVERLAYS ============ */
   .overlay{
     position:fixed; inset:0; z-index:20;
@@ -244,6 +254,8 @@
     <div class="value" id="score-val">0<span style="font-size:14px">m</span></div>
   </div>
   <div class="hud-lives" id="lives-row"></div>
+  <div id="district-label">CENTRAL CHENNAI</div>
+  <canvas id="minimap" width="150" height="150"></canvas>
   <div class="hud-speed">
     <div class="value" id="speed-val">0</div>
     <div class="unit">KM/H</div>
@@ -267,9 +279,9 @@
 
 <div class="overlay show" id="start-overlay">
   <div class="panel">
-    <h2>POLY DRIVE</h2>
-    <p>Low-poly highway run. Dodge traffic, chase distance.<br>Three lives, one road, endless dusk.</p>
-    <button class="btn" id="start-btn">START ENGINE</button>
+    <h2>MADRAS LIFE</h2>
+    <p>Explore a Chennai-inspired open world.<br>Drive across eight districts and the coastal road.</p>
+    <button class="btn" id="start-btn">ENTER THE CITY</button>
   </div>
 </div>
 
@@ -285,6 +297,7 @@
 <audio id="engine-sound" src="engine.mp3" loop preload="auto"></audio>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<!-- Legacy POLY DRIVE module disabled by MADRAS LIFE city module.
 <script>
 (function(){
   "use strict";
@@ -661,5 +674,7 @@
   resetGame();
 })();
 </script>
+-->
+<script src="city.js"></script>
 </body>
 </html>
